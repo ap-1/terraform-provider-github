@@ -987,6 +987,35 @@ resource "github_repository" "test" {
 		})
 	})
 
+	t.Run("creates_repos_with_sha256_hash_algorithm", func(t *testing.T) {
+		t.Parallel()
+
+		randomID := acctest.RandStringFromCharSet(5, acctest.CharSetAlphaNum)
+		testRepoName := fmt.Sprintf("%shash-algorithm-%s", testResourcePrefix, randomID)
+		config := fmt.Sprintf(`
+			resource "github_repository" "test" {
+				name           = "%s"
+				hash_algorithm = "sha256"
+			}
+		`, testRepoName)
+
+		resource.Test(t, resource.TestCase{
+			ProviderFactories: providerFactories,
+			Steps: []resource.TestStep{
+				{
+					Config: config,
+					Check:  resource.TestCheckResourceAttr("github_repository.test", "hash_algorithm", "sha256"),
+				},
+				{
+					ResourceName:            "github_repository.test",
+					ImportState:             true,
+					ImportStateVerify:       true,
+					ImportStateVerifyIgnore: []string{"auto_init", "etag", "vulnerability_alerts", "ignore_vulnerability_alerts_during_read"},
+				},
+			},
+		})
+	})
+
 	t.Run("creates_repos_with_internal_visibility", func(t *testing.T) {
 		t.Parallel()
 		skipUnlessEnterprise(t)

@@ -298,6 +298,15 @@ func resourceGithubRepository() *schema.Resource {
 				Optional:    true,
 				Description: "Set to 'true' to produce an initial commit in the repository.",
 			},
+			"hash_algorithm": {
+				Type:             schema.TypeString,
+				Optional:         true,
+				Computed:         true,
+				ForceNew:         true,
+				ConflictsWith:    []string{"template"},
+				ValidateDiagFunc: validation.ToDiagFunc(validation.StringInSlice([]string{"sha1", "sha256"}, false)),
+				Description:      "The hash algorithm of the repository. Can be 'sha1' or 'sha256'. Cannot be changed after creation.",
+			},
 			"default_branch": {
 				Type:        schema.TypeString,
 				Optional:    true,
@@ -755,13 +764,18 @@ func resourceGithubRepositoryCreate(ctx context.Context, d *schema.ResourceData,
 		_ = d.Set("http_clone_url", fork.GetCloneURL())
 	} else {
 		// Create without a repository template
+		org := ""
+		if meta.(*Owner).IsOrganization {
+			org = owner
+		}
+
 		var repo *github.Repository
 		var err error
-		if meta.(*Owner).IsOrganization {
-			repo, _, err = client.Repositories.Create(ctx, owner, repoReq)
+		if hashAlgorithm, ok := d.GetOk("hash_algorithm"); ok {
+			repo, err = createRepositoryWithHashAlgorithm(ctx, client, org, repoReq, hashAlgorithm.(string))
 		} else {
-			// Create repository within authenticated user's account
-			repo, _, err = client.Repositories.Create(ctx, "", repoReq)
+			// Empty org creates the repository within the authenticated user's account
+			repo, _, err = client.Repositories.Create(ctx, org, repoReq)
 		}
 		if err != nil {
 			return diag.FromErr(err)
@@ -810,7 +824,7 @@ func resourceGithubRepositoryRead(ctx context.Context, d *schema.ResourceData, m
 	if err != nil {
 		if ghErr, ok := errors.AsType[*github.ErrorResponse](err); ok {
 			if ghErr.Response.StatusCode == http.StatusNotModified {
-				return nil
+				return diag.FromErr(readRepositoryHashAlgorithm(ctx, d, client, owner, repoName))
 			}
 			if ghErr.Response.StatusCode == http.StatusNotFound {
 				log.Printf("[INFO] Removing repository %s/%s from state because it no longer exists in GitHub",
@@ -866,6 +880,10 @@ func resourceGithubRepositoryRead(ctx context.Context, d *schema.ResourceData, m
 		_ = d.Set("merge_commit_title", repo.GetMergeCommitTitle())
 		_ = d.Set("squash_merge_commit_message", repo.GetSquashMergeCommitMessage())
 		_ = d.Set("squash_merge_commit_title", repo.GetSquashMergeCommitTitle())
+	}
+
+	if err := readRepositoryHashAlgorithm(ctx, d, client, owner, repoName); err != nil {
+		return diag.FromErr(err)
 	}
 
 	_, isPagesConfigured := d.GetOk("pages")
@@ -1080,6 +1098,112 @@ func resourceGithubRepositoryImport(ctx context.Context, d *schema.ResourceData,
 		return nil, err
 	}
 	return []*schema.ResourceData{d}, nil
+}
+
+// repositoryCreateRequest is the body Repositories.Create sends, plus hash_algorithm, which go-github doesn't support.
+type repositoryCreateRequest struct {
+	Name                      *string        `json:"name,omitempty"`
+	Description               *string        `json:"description,omitempty"`
+	Homepage                  *string        `json:"homepage,omitempty"`
+	Private                   *bool          `json:"private,omitempty"`
+	Visibility                *string        `json:"visibility,omitempty"`
+	HasIssues                 *bool          `json:"has_issues,omitempty"`
+	HasProjects               *bool          `json:"has_projects,omitempty"`
+	HasWiki                   *bool          `json:"has_wiki,omitempty"`
+	HasDiscussions            *bool          `json:"has_discussions,omitempty"`
+	IsTemplate                *bool          `json:"is_template,omitempty"`
+	TeamID                    *int64         `json:"team_id,omitempty"`
+	AutoInit                  *bool          `json:"auto_init,omitempty"`
+	GitignoreTemplate         *string        `json:"gitignore_template,omitempty"`
+	LicenseTemplate           *string        `json:"license_template,omitempty"`
+	AllowSquashMerge          *bool          `json:"allow_squash_merge,omitempty"`
+	AllowMergeCommit          *bool          `json:"allow_merge_commit,omitempty"`
+	AllowRebaseMerge          *bool          `json:"allow_rebase_merge,omitempty"`
+	AllowUpdateBranch         *bool          `json:"allow_update_branch,omitempty"`
+	AllowAutoMerge            *bool          `json:"allow_auto_merge,omitempty"`
+	AllowForking              *bool          `json:"allow_forking,omitempty"`
+	DeleteBranchOnMerge       *bool          `json:"delete_branch_on_merge,omitempty"`
+	UseSquashPRTitleAsDefault *bool          `json:"use_squash_pr_title_as_default,omitempty"`
+	SquashMergeCommitTitle    *string        `json:"squash_merge_commit_title,omitempty"`
+	SquashMergeCommitMessage  *string        `json:"squash_merge_commit_message,omitempty"`
+	MergeCommitTitle          *string        `json:"merge_commit_title,omitempty"`
+	MergeCommitMessage        *string        `json:"merge_commit_message,omitempty"`
+	CustomProperties          map[string]any `json:"custom_properties,omitempty"`
+	HashAlgorithm             string         `json:"hash_algorithm"`
+}
+
+// createRepositoryWithHashAlgorithm is Repositories.Create with hash_algorithm set.
+func createRepositoryWithHashAlgorithm(ctx context.Context, client *github.Client, org string, repo *github.Repository, hashAlgorithm string) (*github.Repository, error) {
+	u := "user/repos"
+	if org != "" {
+		u = fmt.Sprintf("orgs/%s/repos", org)
+	}
+
+	body := &repositoryCreateRequest{
+		Name:                      repo.Name,
+		Description:               repo.Description,
+		Homepage:                  repo.Homepage,
+		Private:                   repo.Private,
+		Visibility:                repo.Visibility,
+		HasIssues:                 repo.HasIssues,
+		HasProjects:               repo.HasProjects,
+		HasWiki:                   repo.HasWiki,
+		HasDiscussions:            repo.HasDiscussions,
+		IsTemplate:                repo.IsTemplate,
+		TeamID:                    repo.TeamID,
+		AutoInit:                  repo.AutoInit,
+		GitignoreTemplate:         repo.GitignoreTemplate,
+		LicenseTemplate:           repo.LicenseTemplate,
+		AllowSquashMerge:          repo.AllowSquashMerge,
+		AllowMergeCommit:          repo.AllowMergeCommit,
+		AllowRebaseMerge:          repo.AllowRebaseMerge,
+		AllowUpdateBranch:         repo.AllowUpdateBranch,
+		AllowAutoMerge:            repo.AllowAutoMerge,
+		AllowForking:              repo.AllowForking,
+		DeleteBranchOnMerge:       repo.DeleteBranchOnMerge,
+		UseSquashPRTitleAsDefault: repo.UseSquashPRTitleAsDefault,
+		SquashMergeCommitTitle:    repo.SquashMergeCommitTitle,
+		SquashMergeCommitMessage:  repo.SquashMergeCommitMessage,
+		MergeCommitTitle:          repo.MergeCommitTitle,
+		MergeCommitMessage:        repo.MergeCommitMessage,
+		CustomProperties:          repo.CustomProperties,
+		HashAlgorithm:             hashAlgorithm,
+	}
+
+	req, err := client.NewRequest(ctx, "POST", u, body)
+	if err != nil {
+		return nil, err
+	}
+
+	var created *github.Repository
+	if _, err := client.Do(req, &created); err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+// readRepositoryHashAlgorithm skips the request once state has a value, since it can't change.
+func readRepositoryHashAlgorithm(ctx context.Context, d *schema.ResourceData, client *github.Client, owner, repoName string) error {
+	if _, ok := d.GetOk("hash_algorithm"); ok {
+		return nil
+	}
+
+	req, err := client.NewRequest(ctx, "GET", fmt.Sprintf("repos/%s/%s/hash-algorithm", owner, repoName), nil)
+	if err != nil {
+		return err
+	}
+
+	var result struct {
+		HashAlgorithm string `json:"hash_algorithm"`
+	}
+	if _, err := client.Do(req, &result); err != nil {
+		// Servers without the endpoint predate SHA-256 repositories
+		if ghErr, ok := errors.AsType[*github.ErrorResponse](err); ok && ghErr.Response.StatusCode == http.StatusNotFound {
+			return d.Set("hash_algorithm", "sha1")
+		}
+		return err
+	}
+	return d.Set("hash_algorithm", result.HashAlgorithm)
 }
 
 func expandPages(input []any) *github.Pages {

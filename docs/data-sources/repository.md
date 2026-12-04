@@ -36,6 +36,8 @@ The following arguments are supported:
 
 - `visibility` - Whether the repository is public, private or internal.
 
+- `hash_algorithm` - The hash algorithm of the repository, `sha1` or `sha256`.
+
 - `has_issues` - Whether the repository has GitHub Issues enabled.
 
 - `has_discussions` - Whether the repository has GitHub Discussions enabled.

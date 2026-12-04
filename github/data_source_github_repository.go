@@ -48,6 +48,10 @@ func dataSourceGithubRepository() *schema.Resource {
 				Type:     schema.TypeString,
 				Computed: true,
 			},
+			"hash_algorithm": {
+				Type:     schema.TypeString,
+				Computed: true,
+			},
 			"has_issues": {
 				Type:     schema.TypeBool,
 				Computed: true,
@@ -385,6 +389,9 @@ func dataSourceGithubRepositoryRead(ctx context.Context, d *schema.ResourceData,
 	_ = d.Set("homepage_url", repo.GetHomepage())
 	_ = d.Set("private", repo.GetPrivate())
 	_ = d.Set("visibility", repo.GetVisibility())
+	if err := readRepositoryHashAlgorithm(ctx, d, client, owner, repoName); err != nil {
+		return diag.FromErr(err)
+	}
 	_ = d.Set("has_issues", repo.GetHasIssues())
 	_ = d.Set("has_discussions", repo.GetHasDiscussions())
 	_ = d.Set("has_wiki", repo.GetHasWiki())
