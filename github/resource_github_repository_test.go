@@ -11,6 +11,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 )
 
 func TestAccGithubRepository(t *testing.T) {
@@ -1116,6 +1117,44 @@ resource "github_repository" "test" {
 					Check: resource.ComposeTestCheckFunc(
 						resource.TestCheckResourceAttr("github_repository.private", "visibility", "private"),
 					),
+				},
+			},
+		})
+	})
+
+	t.Run("creates repos with sha256 hash algorithm", func(t *testing.T) {
+		t.Parallel()
+
+		randomID := acctest.RandStringFromCharSet(5, acctest.CharSetAlphaNum)
+		testRepoName := fmt.Sprintf("%shash-algorithm-%s", testResourcePrefix, randomID)
+		config := `
+			resource "github_repository" "test" {
+				name           = "%s"
+				hash_algorithm = "%s"
+			}
+		`
+
+		resource.Test(t, resource.TestCase{
+			ProviderFactories: providerFactories,
+			Steps: []resource.TestStep{
+				{
+					Config: fmt.Sprintf(config, testRepoName, "sha256"),
+					Check:  resource.TestCheckResourceAttr("github_repository.test", "hash_algorithm", "sha256"),
+				},
+				{
+					ResourceName:            "github_repository.test",
+					ImportState:             true,
+					ImportStateVerify:       true,
+					ImportStateVerifyIgnore: []string{"auto_init", "etag", "vulnerability_alerts", "ignore_vulnerability_alerts_during_read"},
+				},
+				{
+					Config: fmt.Sprintf(config, testRepoName, "sha1"),
+					ConfigPlanChecks: resource.ConfigPlanChecks{
+						PreApply: []plancheck.PlanCheck{
+							plancheck.ExpectResourceAction("github_repository.test", plancheck.ResourceActionDestroyBeforeCreate),
+						},
+					},
+					Check: resource.TestCheckResourceAttr("github_repository.test", "hash_algorithm", "sha1"),
 				},
 			},
 		})

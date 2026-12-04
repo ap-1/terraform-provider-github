@@ -95,6 +95,8 @@ The following arguments are supported:
 
 - `auto_init` - (Optional) Set to `true` to produce an initial commit in the repository.
 
+- `hash_algorithm` - (Optional) The hash algorithm of the repository's Git objects, either `sha1` or `sha256`. GitHub uses `sha1` when this is omitted. A repository's hash algorithm cannot be changed after creation, so changing it forces a new resource. SHA-256 repositories are in public preview. Not supported with `template`; forks inherit the hash algorithm of their source.
+
 - `gitignore_template` - (Optional) Use the [name of the template](https://github.com/github/gitignore) without the extension. For example, "Haskell".
 
 - `license_template` - (Optional) Use the [name of the template](https://github.com/github/choosealicense.com/tree/gh-pages/_licenses) without the extension. For example, "mit" or "mpl-2.0".
